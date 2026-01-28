@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Realistic Golden Universe</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Post Processing -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+
+    <!-- MediaPipe -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@300;500;700&display=swap" rel="stylesheet">
+
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000000; color: white; font-family: 'Rajdhani', sans-serif; }
+        #canvas-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+        
+        /* Webcam HUD Style */
+        #webcam-wrapper {
+            position: absolute; bottom: 20px; left: 20px; width: 160px; height: 120px; z-index: 2;
+            border: 1px solid rgba(0, 255, 255, 0.3);
+            border-radius: 8px; overflow: hidden;
+            box-shadow: 0 0 15px rgba(0, 255, 255, 0.1);
+        }
+        #webcam-feed { width: 100%; height: 100%; transform: scaleX(-1); object-fit: cover; opacity: 0.8; }
+        .scanline {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: linear-gradient(to bottom, rgba(0,255,255,0) 50%, rgba(0,255,255,0.1) 50%);
+            background-size: 100% 4px;
+            pointer-events: none;
+        }
+
+        /* UI Layer */
+        #ui-layer { position: absolute; top: 20px; left: 20px; z-index: 3; transition: opacity 0.4s ease; }
+        #ui-layer.hidden-ui { opacity: 0; pointer-events: none; }
+        
+        .instruction-card { 
+            background: rgba(4, 12, 24, 0.7); 
+            backdrop-filter: blur(12px); 
+            padding: 20px; 
+            border-radius: 4px; 
+            border-left: 3px solid #00ffff;
+            border-top: 1px solid rgba(0, 255, 255, 0.1);
+            border-right: 1px solid rgba(0, 255, 255, 0.1);
+            border-bottom: 1px solid rgba(0, 255, 255, 0.1);
+            max-width: 320px; 
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            clip-path: polygon(0 0, 100% 0, 100% 90%, 92% 100%, 0 100%);
+        }
+
+        .status-dot { height: 8px; width: 8px; border-radius: 50%; display: inline-block; margin-right: 8px; }
+        .status-active { background-color: #00ffff; box-shadow: 0 0 8px #00ffff; animation: pulse-green 2s infinite; }
+        .status-loading { background-color: #ffa500; animation: pulse-orange 1s infinite; }
+
+        @keyframes pulse-green { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+        @keyframes pulse-orange { 0% { opacity: 1; } 50% { opacity: 0.3; } 100% { opacity: 1; } }
+
+        .gesture-item { display: flex; items-center; margin-bottom: 8px; color: #ccfbfb; transition: color 0.2s; }
+        .gesture-item:hover { color: #ffffff; text-shadow: 0 0 5px #00ffff; }
+        .gesture-icon { font-size: 1.4rem; width: 40px; text-align: center; margin-right: 10px; }
+
+        #toggle-ui-btn { 
+            position: absolute; top: 20px; right: 20px; z-index: 4; 
+            background: rgba(0, 0, 0, 0.6); border: 1px solid #00ffff; color: #00ffff; 
+            padding: 8px 16px; font-family: 'Rajdhani', sans-serif; font-weight: 700; letter-spacing: 1px;
+            cursor: pointer; backdrop-filter: blur(4px); transition: all 0.3s;
+            clip-path: polygon(10% 0, 100% 0, 100% 70%, 90% 100%, 0 100%, 0 30%);
+        }
+        #toggle-ui-btn:hover { background: rgba(0, 255, 255, 0.2); box-shadow: 0 0 15px rgba(0, 255, 255, 0.4); }
+        
+        .hud-text { font-family: 'Rajdhani', monospace; letter-spacing: 1px; }
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+
+    <button id="toggle-ui-btn">
+        // INFO_SYSTEM
+    </button>
+
+    <div id="ui-layer">
+        <div class="instruction-card">
+            <h1 class="text-2xl font-bold text-cyan-400 mb-1 tracking-widest uppercase" style="text-shadow: 0 0 10px rgba(0,255,255,0.5);">Star Core 💠</h1>
+            <div id="loading-msg" class="text-sm text-gray-400 mb-4 flex items-center">
+                <span class="status-dot status-loading" id="status-dot"></span>
+                <span id="status-text" class="hud-text text-xs uppercase tracking-wider">Initializing Neural Link...</span>
+            </div>
+            
+            <div class="space-y-1 text-base mt-4 border-t border-cyan-900/50 pt-4">
+                <div class="gesture-item">
+                    <span class="gesture-icon">✊</span>
+                    <div>
+                        <div class="font-bold text-cyan-300 text-sm uppercase">Rotate Axis</div>
+                        <div class="text-xs text-cyan-100/70">Clenched Fist + Move</div>
+                    </div>
+                </div>
+                <div class="gesture-item">
+                    <span class="gesture-icon">✌️</span>
+                    <div>
+                        <div class="font-bold text-cyan-300 text-sm uppercase">Zoom Drive</div>
+                        <div class="text-xs text-cyan-100/70">Two Fingers (Pinch/Spread)</div>
+                    </div>
+                </div>
+                <div class="gesture-item">
+                    <span class="gesture-icon">🖐</span>
+                    <div>
+                        <div class="font-bold text-cyan-300 text-sm uppercase">Roll Horizon</div>
+                        <div class="text-xs text-cyan-100/70">Open Hand Tilt</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="mt-5 border-t border-cyan-900/30 pt-2">
+                <p class="text-[10px] text-cyan-600 font-mono mb-1">SYSTEM_LOG:</p>
+                <p id="debug-text" class="text-xs text-cyan-500 font-mono uppercase blink">Waiting for input...</p>
+            </div>
+        </div>
+    </div>
+
+    <div id="webcam-wrapper">
+        <div class="scanline"></div>
+        <video id="webcam-feed" autoplay playsinline muted></video>
+    </div>
+
+    <script>
+        // --- UI Logic ---
+        const toggleBtn = document.getElementById('toggle-ui-btn');
+        const uiLayer = document.getElementById('ui-layer');
+        toggleBtn.addEventListener('click', () => uiLayer.classList.toggle('hidden-ui'));
+
+        // --- 1. THREE.JS SETUP ---
+        const container = document.getElementById('canvas-container');
+        const debugText = document.getElementById('debug-text');
+        
+        const scene = new THREE.Scene();
+        // Darker background for bloom contrast
+        scene.fog = new THREE.FogExp2(0x000005, 0.02); 
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.z = 8;
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.toneMapping = THREE.ReinhardToneMapping;
+        container.appendChild(renderer.domElement);
+
+        // --- POST PROCESSING (BLOOM) ---
+        const renderScene = new THREE.RenderPass(scene, camera);
+        const bloomPass = new THREE.UnrealBloomPass(
+            new THREE.Vector2(window.innerWidth, window.innerHeight), 
+            1.5, 0.4, 0.85
+        );
+        bloomPass.threshold = 0;
+        bloomPass.strength = 1.2; // Glow intensity
+        bloomPass.radius = 0.5;
+
+        const composer = new THREE.EffectComposer(renderer);
+        composer.addPass(renderScene);
+        composer.addPass(bloomPass);
+
+        const universeGroup = new THREE.Group();
+        scene.add(universeGroup);
+
+        const centralSystem = new THREE.Group();
+        centralSystem.rotation.z = Math.PI / 8;
+        centralSystem.rotation.x = Math.PI / 8;
+        universeGroup.add(centralSystem);
+
+        // --- TEXTURE GENERATION ---
+        const getSharpTexture = () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 64; canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            
+            const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+            gradient.addColorStop(0, 'rgba(255,255,255,1)');
+            gradient.addColorStop(0.2, 'rgba(255,255,255,0.8)');
+            gradient.addColorStop(0.4, 'rgba(255,255,255,0.2)');
+            gradient.addColorStop(1, 'rgba(0,0,0,0)');
+            
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, 64, 64);
+            return new THREE.Texture(canvas);
+        };
+        const sharpTexture = getSharpTexture();
+        sharpTexture.needsUpdate = true;
+
+        // --- 1. THE PLANET SURFACE ---
+        const surfaceParticleCount = 9000;
+        const surfGeo = new THREE.BufferGeometry();
+        const surfPos = new Float32Array(surfaceParticleCount * 3);
+        const surfCols = new Float32Array(surfaceParticleCount * 3);
+        const surfColor1 = new THREE.Color(0xffcc00); // Gold
+        const surfColor2 = new THREE.Color(0xff2200); // Red Orange
+
+        for (let i = 0; i < surfaceParticleCount; i++) {
+            const r = 1.9 + Math.random() * 0.4; 
+            const theta = Math.random() * Math.PI * 2;
+            const phi = Math.acos((Math.random() * 2) - 1);
+            
+            surfPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+            surfPos[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+            surfPos[i * 3 + 2] = r * Math.cos(phi);
+
+            const mix = Math.random();
+            const col = surfColor1.clone().lerp(surfColor2, mix);
+            surfCols[i * 3] = col.r; surfCols[i * 3 + 1] = col.g; surfCols[i * 3 + 2] = col.b;
+        }
+
+        surfGeo.setAttribute('position', new THREE.BufferAttribute(surfPos, 3));
+        surfGeo.setAttribute('color', new THREE.BufferAttribute(surfCols, 3));
+        
+        const surfMat = new THREE.PointsMaterial({ 
+            size: 0.05, 
+            vertexColors: true, 
+            map: sharpTexture, 
+            blending: THREE.AdditiveBlending, 
+            depthWrite: false, 
+            transparent: true,
+            opacity: 0.9 
+        });
+        const planetSurface = new THREE.Points(surfGeo, surfMat);
+        centralSystem.add(planetSurface);
+
+        // --- 2. PULSING CORE ---
+        const getBlueGlow = () => {
+             const c = document.createElement('canvas'); c.width=64; c.height=64;
+             const x = c.getContext('2d');
+             const g = x.createRadialGradient(32,32,0,32,32,32);
+             g.addColorStop(0, 'rgba(200, 255, 255, 1)');
+             g.addColorStop(0.3, 'rgba(0, 150, 255, 0.8)');
+             g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+             x.fillStyle = g; x.fillRect(0,0,64,64);
+             const t = new THREE.Texture(c); t.needsUpdate=true; return t;
+        };
+
+        const coreMaterial = new THREE.SpriteMaterial({ 
+            map: getBlueGlow(), 
+            color: 0x00ffff, 
+            blending: THREE.AdditiveBlending,
+            transparent: true,
+            opacity: 1.0
+        });
+        const blueCore = new THREE.Sprite(coreMaterial);
+        blueCore.scale.set(3, 3, 3);
+        centralSystem.add(blueCore);
+
+        // --- 3. RINGS ---
+        const createRing = (innerR, outerR, count, colorHex1, colorHex2, size = 0.05) => {
+            const geo = new THREE.BufferGeometry();
+            const pos = new Float32Array(count * 3);
+            const col = new Float32Array(count * 3);
+            const c1 = new THREE.Color(colorHex1);
+            const c2 = new THREE.Color(colorHex2);
+
+            for(let i=0; i<count; i++) {
+                const r = innerR + Math.random() * (outerR - innerR);
+                const theta = Math.random() * Math.PI * 2;
+                pos[i*3] = r * Math.cos(theta);
+                pos[i*3+1] = (Math.random() - 0.5) * 0.15; // Slightly thicker
+                pos[i*3+2] = r * Math.sin(theta);
+                
+                const t = (r - innerR) / (outerR - innerR);
+                const c = c1.clone().lerp(c2, t);
+                col[i*3] = c.r; col[i*3+1] = c.g; col[i*3+2] = c.b;
+            }
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+            
+            return new THREE.Points(geo, new THREE.PointsMaterial({
+                size: size, vertexColors: true, map: sharpTexture, 
+                blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.6
+            }));
+        };
+
+        const mainRing = createRing(3.2, 5.5, 12000, 0xffaa00, 0xffddaa, 0.04);
+        centralSystem.add(mainRing);
+
+        const ring2 = createRing(5.8, 6.5, 5000, 0x00ffff, 0x0088ff, 0.03);
+        centralSystem.add(ring2);
+
+        const ring3 = createRing(6.8, 7.5, 5000, 0xff00ff, 0xaa00aa, 0.03);
+        centralSystem.add(ring3);
+
+        // --- 4. TWINKLING STARS ---
+        const starsGeo = new THREE.BufferGeometry();
+        const starCount = 5000; 
+        const starPos = new Float32Array(starCount * 3);
+        const starColors = new Float32Array(starCount * 3);
+        const starOpacities = new Float32Array(starCount); // For animation
+
+        for(let i=0; i<starCount; i++) {
+            const r = 15 + Math.pow(Math.random(), 2) * 120;
+            const theta = Math.random() * Math.PI * 2;
+            const phi = Math.acos((Math.random() * 2) - 1);
+            
+            starPos[i*3] = r * Math.sin(phi) * Math.cos(theta);
+            starPos[i*3+1] = r * Math.sin(phi) * Math.sin(theta);
+            starPos[i*3+2] = r * Math.cos(phi);
+
+            let c = new THREE.Color();
+            if(Math.random() > 0.8) c.setHex(0xaaddff); // Blueish
+            else if(Math.random() > 0.8) c.setHex(0xffddaa); // Yellowish
+            else c.setHex(0xffffff);
+
+            starColors[i*3] = c.r; starColors[i*3+1] = c.g; starColors[i*3+2] = c.b;
+            starOpacities[i] = Math.random(); // Initial random phase
+        }
+
+        starsGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+        starsGeo.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
+        
+        const starMat = new THREE.PointsMaterial({
+            size: 0.2, vertexColors: true, map: sharpTexture,
+            transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending
+        });
+        const starField = new THREE.Points(starsGeo, starMat);
+        universeGroup.add(starField);
+
+        // --- 5. NEBULA ---
+        const nebulaGeo = new THREE.BufferGeometry();
+        const nebCount = 800;
+        const nebPos = new Float32Array(nebCount * 3);
+        const nebCol = new Float32Array(nebCount * 3);
+        const nc1 = new THREE.Color(0x220066); 
+        const nc2 = new THREE.Color(0x001133); 
+
+        for(let i=0; i<nebCount; i++) {
+            const r = 30 + Math.random() * 50;
+            const theta = Math.random() * Math.PI * 2;
+            const phi = Math.random() * Math.PI;
+            nebPos[i*3] = r * Math.sin(phi) * Math.cos(theta);
+            nebPos[i*3+1] = (r * Math.sin(phi) * Math.sin(theta)) * 0.4; 
+            nebPos[i*3+2] = r * Math.cos(phi);
+            
+            const c = Math.random() > 0.5 ? nc1 : nc2;
+            nebCol[i*3] = c.r; nebCol[i*3+1] = c.g; nebCol[i*3+2] = c.b;
+        }
+        nebulaGeo.setAttribute('position', new THREE.BufferAttribute(nebPos, 3));
+        nebulaGeo.setAttribute('color', new THREE.BufferAttribute(nebCol, 3));
+        const nebula = new THREE.Points(nebulaGeo, new THREE.PointsMaterial({
+            size: 6.0, vertexColors: true, map: sharpTexture, 
+            blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.08
+        }));
+        universeGroup.add(nebula);
+
+
+        // --- LOGIC ---
+        let state = {
+            isHandDetected: false, isFist: false, 
+            targetQuaternion: new THREE.Quaternion(), 
+            targetZoom: 8, handX: 0, handY: 0, 
+            prevHandX: 0, prevHandY: 0, prevHandAngle: 0
+        };
+
+        const videoElement = document.getElementById('webcam-feed');
+        const statusText = document.getElementById('status-text');
+        const statusDot = document.getElementById('status-dot');
+
+        function onResults(results) {
+            if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+                state.isHandDetected = false; debugText.innerText = "AWAITING SIGNAL..."; return;
+            }
+            state.isHandDetected = true;
+            const lm = results.multiHandLandmarks[0];
+            state.handX = 1 - lm[9].x; state.handY = lm[9].y;
+
+            const isFolded = (tip, pip) => Math.hypot(lm[tip].x-lm[0].x, lm[tip].y-lm[0].y) < Math.hypot(lm[pip].x-lm[0].x, lm[pip].y-lm[0].y);
+            const indexF = isFolded(8,6);
+            const middleF = isFolded(12,10);
+            const ringF = isFolded(16,14);
+            const pinkyF = isFolded(20,18);
+
+            const isFist = indexF && middleF && ringF && pinkyF;
+            const isTwoFingers = !indexF && middleF && ringF && pinkyF;
+
+            const dx = lm[9].x - lm[0].x;
+            const dy = lm[9].y - lm[0].y; 
+            const currentAngle = Math.atan2(dy, dx); 
+
+            if (isFist) {
+                debugText.innerText = ">> ROTATION ENGAGED";
+                const dX = state.handX - state.prevHandX;
+                const dY = state.handY - state.prevHandY;
+                const SENSITIVITY = 5;
+                const qY = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), dX * SENSITIVITY);
+                const qX = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), dY * SENSITIVITY);
+                state.targetQuaternion.premultiply(qY);
+                state.targetQuaternion.premultiply(qX);
+            } else if (isTwoFingers) {
+                const pinchDist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+                debugText.innerText = `>> WARP DRIVE: ${Math.round(pinchDist*100)}%`;
+                const minD = 0.02, maxD = 0.20; 
+                const t = (Math.max(minD, Math.min(maxD, pinchDist)) - minD) / (maxD - minD);
+                state.targetZoom = 14 - (t * 10); 
+            } else {
+                debugText.innerText = ">> GYRO STABILIZER ACTIVE";
+                let dAngle = currentAngle - state.prevHandAngle;
+                if (dAngle > Math.PI) dAngle -= Math.PI * 2;
+                if (dAngle < -Math.PI) dAngle += Math.PI * 2;
+                if (Math.abs(dAngle) > 0.02) {
+                    const qZ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), dAngle * 2.5);
+                    state.targetQuaternion.premultiply(qZ);
+                }
+            }
+            state.prevHandX = state.handX; 
+            state.prevHandY = state.handY;
+            state.prevHandAngle = currentAngle;
+        }
+
+        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+        hands.onResults(onResults);
+
+        const cameraUtils = new Camera(videoElement, {
+            onFrame: async () => await hands.send({image: videoElement}),
+            width: 320, height: 240
+        });
+        cameraUtils.start().then(() => {
+            statusText.innerText = "LINK ESTABLISHED";
+            statusDot.classList.replace('status-loading', 'status-active');
+        });
+
+        // --- ANIMATION ---
+        let time = 0;
+        function animate() {
+            requestAnimationFrame(animate);
+            time += 0.01;
+
+            camera.position.z += (state.targetZoom - camera.position.z) * 0.05;
+
+            if (state.isHandDetected) {
+                universeGroup.quaternion.slerp(state.targetQuaternion, 0.1);
+            } else {
+                const driftQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.0005);
+                state.targetQuaternion.premultiply(driftQ);
+                universeGroup.quaternion.slerp(state.targetQuaternion, 0.05);
+            }
+
+            // Pulse
+            const pulse = 1 + Math.sin(time * 2.5) * 0.15;
+            blueCore.scale.set(3.5 * pulse, 3.5 * pulse, 3.5 * pulse);
+            
+            // Rotations
+            planetSurface.rotation.y -= 0.001;
+            mainRing.rotation.y -= 0.002;
+            ring2.rotation.y -= 0.003;
+            ring3.rotation.y -= 0.0015;
+            nebula.rotation.y -= 0.0002;
+
+            // Twinkle Stars
+            // Access buffer attributes if we wanted individual twinkle, but for performance with Bloom,
+            // we'll just rotate the whole field slightly or pulse the material opacity?
+            // Actually, individual twinkle is hard without a shader.
+            // Let's just pulse the nebula and stars overall opacity slightly
+            starField.material.opacity = 0.7 + Math.sin(time * 5) * 0.1;
+
+            // Use Composer instead of Renderer
+            composer.render();
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
